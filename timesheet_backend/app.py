@@ -256,6 +256,26 @@ def time_to_minutes(t_str: str) -> int:
     return hh * 60 + mm
 
 
+def format_time_12h(t_str: str) -> str:
+    """
+    Formats a stored "HH:MM" (24-hour) value as "h:MM AM/PM" for display in
+    messages, audit logs and reports. "24:00" (end-of-day midnight) -> "12:00 AM".
+    Stored values remain 24-hour "HH:MM".
+    """
+    try:
+        hh_str, mm_str = str(t_str).strip().split(":")
+        hh = int(hh_str) % 24
+    except (ValueError, AttributeError):
+        return str(t_str)
+    suffix = "AM" if hh < 12 else "PM"
+    h12 = 12 if hh % 12 == 0 else hh % 12
+    return f"{h12}:{mm_str} {suffix}"
+
+
+def format_time_range_12h(start: str, end: str, sep: str = "–") -> str:
+    return f"{format_time_12h(start)}{sep}{format_time_12h(end)}"
+
+
 def calculate_duration(start_time: str, end_time: str) -> tuple[float, bool]:
     """
     Calculates duration in hours between start_time and end_time.
@@ -391,7 +411,7 @@ def check_overlapping_entries(
                 has_exact_duplicate = True
             overnight_tag = " (overnight +1d)" if existing.is_overnight else ""
             conflicts.append(
-                f"{existing.shift_date} from {existing.start_time} to {existing.end_time}{overnight_tag} "
+                f"{existing.shift_date} from {format_time_12h(existing.start_time)} to {format_time_12h(existing.end_time)}{overnight_tag} "
                 f"({existing.duration_hours:.2f} hrs, {existing.status}, Pay Period {existing.pay_period_start})"
             )
 
@@ -403,7 +423,7 @@ def check_overlapping_entries(
         return f"Duplicate time entry already submitted: {joined}."
     return (
         f"Overlapping time entry already submitted: Your shift on {shift_date_str} "
-        f"({start_time_str}–{end_time_str}) overlaps with {joined}."
+        f"({format_time_range_12h(start_time_str, end_time_str)}) overlaps with {joined}."
     )
 
 
@@ -1111,7 +1131,7 @@ def create_entry():
             target_type="time_entry",
             target_id=f"{entry_sun.id},{entry_mon.id}",
             details=(
-                f"Logged overnight Sunday shift for {target_dept_id} ({shift_date_str} {start_time_str}-{end_time_str}), "
+                f"Logged overnight Sunday shift for {target_dept_id} ({shift_date_str} {format_time_range_12h(start_time_str, end_time_str, '-')}), "
                 f"split at Sunday midnight into {sun_hours}h and {mon_hours}h."
             ),
         )
@@ -1142,7 +1162,7 @@ def create_entry():
             target_id=str(entry.id),
             details=(
                 f"Logged {duration_hours}h for {target_dept_id} on {shift_date_str} "
-                f"({start_time_str} - {end_time_str})."
+                f"({format_time_range_12h(start_time_str, end_time_str, ' - ')})."
             ),
         )
 
@@ -1197,7 +1217,7 @@ def update_entry(entry_id: int):
 
     pp_start, pp_end = get_weekly_pay_period(shift_dt)
 
-    old_summary = f"{entry.shift_date} {entry.start_time}-{entry.end_time} ({entry.duration_hours}h)"
+    old_summary = f"{entry.shift_date} {format_time_range_12h(entry.start_time, entry.end_time, '-')} ({entry.duration_hours}h)"
     entry.shift_date = shift_dt.isoformat()
     entry.start_time = start_time_str
     entry.end_time = end_time_str
@@ -1208,7 +1228,7 @@ def update_entry(entry_id: int):
     entry.notes = notes
     entry.updated_at = utc_now()
 
-    new_summary = f"{entry.shift_date} {entry.start_time}-{entry.end_time} ({entry.duration_hours}h)"
+    new_summary = f"{entry.shift_date} {format_time_range_12h(entry.start_time, entry.end_time, '-')} ({entry.duration_hours}h)"
     log_audit(
         g.db,
         actor_id=emp.dept_id,
@@ -1240,12 +1260,12 @@ def delete_entry(entry_id: int):
 
     partner = find_split_partner_entry(g.db, entry)
     deleted_ids = [str(entry.id)]
-    details = f"Deleted entry {entry.id} for {entry.dept_id} ({entry.shift_date} {entry.start_time}-{entry.end_time}, {entry.duration_hours}h)"
+    details = f"Deleted entry {entry.id} for {entry.dept_id} ({entry.shift_date} {format_time_range_12h(entry.start_time, entry.end_time, '-')}, {entry.duration_hours}h)"
     g.db.delete(entry)
 
     if partner and (is_reviewer or partner.status == "pending"):
         deleted_ids.append(str(partner.id))
-        details += f" and split partner entry {partner.id} ({partner.shift_date} {partner.start_time}-{partner.end_time}, {partner.duration_hours}h)"
+        details += f" and split partner entry {partner.id} ({partner.shift_date} {format_time_range_12h(partner.start_time, partner.end_time, '-')}, {partner.duration_hours}h)"
         g.db.delete(partner)
 
     log_audit(
@@ -1492,8 +1512,8 @@ def export_csv():
                 e["dept_id"],
                 e["employee_name"],
                 e["shift_date"],
-                e["start_time"],
-                e["end_time"],
+                format_time_12h(e["start_time"]),
+                format_time_12h(e["end_time"]),
                 "Yes" if e["is_overnight"] else "No",
                 f"{e['duration_hours']:.2f}",
                 e["status"].upper(),

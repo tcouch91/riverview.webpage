@@ -1595,7 +1595,7 @@
             <div class="pay-period-bar">
                 <div class="pay-period-info">
                     <h3 id="payPeriodTitle">Viewing Pay Period: Loading...</h3>
-                    <p>Monday 00:00 &ndash; Sunday 24:00</p>
+                    <p>Monday 12:00 AM &ndash; Sunday 11:59 PM</p>
                 </div>
                 <div class="pay-period-controls">
                     <button type="button" class="btn btn-outline btn-sm" onclick="shiftPayPeriod(-7)" title="Previous week" aria-label="Previous week">&larr;</button>
@@ -1675,9 +1675,9 @@
                         <!-- Quick-Tap Shift Time Presets for Mobile Convenience -->
                         <div class="preset-bar">
                             <span class="preset-label">Presets:</span>
-                            <button type="button" class="preset-chip" onclick="applyShiftPreset('07:00', '17:00')">Day (07:00–17:00)</button>
-                            <button type="button" class="preset-chip" onclick="applyShiftPreset('19:00', '07:00')">Night (19:00–07:00)</button>
-                            <button type="button" class="preset-chip" onclick="applyShiftPreset('07:00', '07:00')">24h (07:00–07:00)</button>
+                            <button type="button" class="preset-chip" onclick="applyShiftPreset('07:00', '17:00')">Day (7 AM–5 PM)</button>
+                            <button type="button" class="preset-chip" onclick="applyShiftPreset('19:00', '07:00')">Night (7 PM–7 AM)</button>
+                            <button type="button" class="preset-chip" onclick="applyShiftPreset('07:00', '07:00')">24h (7 AM–7 AM)</button>
                         </div>
 
                         <div class="time-pair-grid">
@@ -2204,7 +2204,7 @@
             <div>
                 <h1 style="font-size: 20pt; margin: 0; color: #1a1a2e;">RIVERVIEW FIRE DEPARTMENT</h1>
                 <div style="font-size: 12pt; font-weight: bold; color: #dc2626;">Weekly Payroll Timesheet Summary &amp; Audit Report</div>
-                <div style="font-size: 9.5pt; color: #4b5563; margin-top: 4px;">York County, South Carolina | Pay Period Cutoff: Sunday 24:00 (Midnight)</div>
+                <div style="font-size: 9.5pt; color: #4b5563; margin-top: 4px;">York County, South Carolina | Pay Period Cutoff: Sunday at Midnight</div>
             </div>
             <div style="text-align: right; font-size: 9.5pt;">
                 <div><b>Pay Period (Mon&ndash;Sun):</b> <span id="printPeriodRange"></span></div>
@@ -2369,6 +2369,23 @@
                 remMins,
                 isOvernight
             };
+        }
+
+        // Converts a stored "HH:MM" (24-hour) value to "h:MM AM/PM" for display.
+        // Values sent to and stored by the server stay in 24-hour "HH:MM" form.
+        function formatTime12h(t) {
+            if (!t) return "";
+            const [hStr, mStr] = String(t).split(":");
+            const h = Number(hStr);
+            if (isNaN(h) || mStr === undefined) return String(t);
+            const h24 = h % 24; // "24:00" (end-of-day midnight) shows as 12:00 AM
+            const suffix = h24 < 12 ? "AM" : "PM";
+            const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+            return `${h12}:${mStr} ${suffix}`;
+        }
+
+        function formatTimeRange12h(start, end) {
+            return `${formatTime12h(start)} – ${formatTime12h(end)}`;
         }
 
         // Clean up any legacy demo keys from localStorage
@@ -2553,11 +2570,11 @@
                         const hh24 = String(h).padStart(2, "0");
                         const mm = String(m).padStart(2, "0");
                         const val = `${hh24}:${mm}`;
-                        items.push(`<option value="${val}">${val}</option>`);
+                        items.push(`<option value="${val}">${formatTime12h(val)}</option>`);
                     }
                 }
                 if (includeMidnightEnd) {
-                    items.push(`<option value="24:00">24:00</option>`);
+                    items.push(`<option value="24:00">12:00 AM (end of day)</option>`);
                 }
                 return items.join("");
             };
@@ -2990,7 +3007,7 @@
                             <tr id="${entryRowId}" class="entry-row ${hasNote ? 'has-note' : ''}" ${hasNote ? `onclick="toggleEntryNoteRow('${entryRowId}', '${noteSubrowId}', '${notePillId}', event)" title="Click or tap entry to view note"` : ""}>
                                 <td data-label="Start – End">
                                     <span>
-                                        <b>${escapeHtml(e.start_time)} &ndash; ${escapeHtml(e.end_time)}</b>
+                                        <b>${escapeHtml(formatTime12h(e.start_time))} &ndash; ${escapeHtml(formatTime12h(e.end_time))}</b>
                                         ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ''}
                                         ${hasNote ? `<span id="${notePillId}" class="note-indicator-pill">Note &#9662;</span>` : ''}
                                     </span>
@@ -3152,7 +3169,7 @@
 
                         const chipsHtml = dayEntries.slice(0, 3).map(e => {
                             const who = isReviewer ? `${escapeHtml(e.employee_name)}: ` : "";
-                            return `<div class="cal-shift-chip status-${e.status}" title="${escapeHtml(e.employee_name)} (${escapeHtml(e.start_time)}–${escapeHtml(e.end_time)}, ${Number(e.duration_hours).toFixed(2)}h)">${who}${escapeHtml(e.start_time)} (${Number(e.duration_hours).toFixed(0)}h)</div>`;
+                            return `<div class="cal-shift-chip status-${e.status}" title="${escapeHtml(e.employee_name)} (${escapeHtml(formatTimeRange12h(e.start_time, e.end_time))}, ${Number(e.duration_hours).toFixed(2)}h)">${who}${escapeHtml(formatTime12h(e.start_time))} (${Number(e.duration_hours).toFixed(0)}h)</div>`;
                         }).join("");
                         const moreHtml = dayEntries.length > 3
                             ? `<div style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted); padding-left: 2px;">+${dayEntries.length - 3} more</div>`
@@ -3195,7 +3212,7 @@
                             : dayEntries.map(e => `
                                 <div class="cal-shift-chip status-${e.status}" style="white-space: normal; line-height: 1.35; padding: 0.35rem 0.45rem;" onclick="selectCalendarDate('${iso}')">
                                     <div style="font-weight: 800;">${escapeHtml(e.employee_name)}</div>
-                                    <div>${escapeHtml(e.start_time)}&ndash;${escapeHtml(e.end_time)} &bull; <b>${Number(e.duration_hours).toFixed(2)}h</b></div>
+                                    <div>${escapeHtml(formatTime12h(e.start_time))}&ndash;${escapeHtml(formatTime12h(e.end_time))} &bull; <b>${Number(e.duration_hours).toFixed(2)}h</b></div>
                                     ${e.notes ? `<div style="font-size: 0.7rem; opacity: 0.9; margin-top: 2px;">${escapeHtml(e.notes)}</div>` : ""}
                                 </div>
                             `).join("");
@@ -3246,7 +3263,7 @@
                             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; padding: 0.55rem 0.7rem; background: #ffffff; border: 1px solid var(--border-color); border-radius: 8px; margin-bottom: 0.4rem;">
                                 <div style="font-size: 0.9rem;">
                                     <b>${escapeHtml(e.employee_name)}</b> &bull;
-                                    <span>${escapeHtml(e.start_time)} &ndash; ${escapeHtml(e.end_time)}</span>
+                                    <span>${escapeHtml(formatTime12h(e.start_time))} &ndash; ${escapeHtml(formatTime12h(e.end_time))}</span>
                                     ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ""}
                                     &bull; <b>${Number(e.duration_hours).toFixed(2)} hrs</b>
                                     <span class="badge badge-${e.status}" style="margin-left: 0.25rem;">${escapeHtml(e.status)}</span>
@@ -3328,7 +3345,7 @@
                                 </td>
                                 <td data-label="Start – End">
                                     <span>
-                                        <b>${escapeHtml(e.start_time)} &ndash; ${escapeHtml(e.end_time)}</b>
+                                        <b>${escapeHtml(formatTime12h(e.start_time))} &ndash; ${escapeHtml(formatTime12h(e.end_time))}</b>
                                         ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ''}
                                         ${hasNote ? `<span id="${notePillId}" class="note-indicator-pill">Note &#9662;</span>` : ''}
                                     </span>
@@ -3497,7 +3514,7 @@
             }
             const d = lastCfoSummaryData;
             document.getElementById("printPeriodRange").textContent = `${d.pay_period_start} to ${d.pay_period_end}`;
-            document.getElementById("printGeneratedAt").textContent = new Date().toLocaleString();
+            document.getElementById("printGeneratedAt").textContent = new Date().toLocaleString("en-US", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
             document.getElementById("printGeneratedBy").textContent = `${currentUser.dept_id} ${currentUser.name}`;
 
             document.getElementById("printSummaryTbody").innerHTML = (d.summary || []).map(r => {
@@ -3537,7 +3554,7 @@
                     <td>${escapeHtml(e.dept_id)}</td>
                     <td>${escapeHtml(e.employee_name)}</td>
                     <td>${escapeHtml(e.shift_date)}</td>
-                    <td>${escapeHtml(e.start_time)}–${escapeHtml(e.end_time)}${e.is_overnight ? " (+1d)" : ""}</td>
+                    <td>${escapeHtml(formatTimeRange12h(e.start_time, e.end_time))}${e.is_overnight ? " (+1d)" : ""}</td>
                     <td>${Number(e.duration_hours).toFixed(2)}</td>
                     <td>${escapeHtml(e.status.toUpperCase())}</td>
                     <td>${escapeHtml(e.reviewed_by || "—")}</td>
@@ -3923,7 +3940,7 @@
                     return `
                     <tr>
                         <td data-label="Timestamp" style="font-size: 0.82rem; color: var(--text-secondary); white-space: nowrap;">
-                            ${new Date(l.timestamp).toLocaleString()}
+                            ${new Date(l.timestamp).toLocaleString("en-US", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true })}
                         </td>
                         <td data-label="Actor">
                             <span>${actorFilterable
