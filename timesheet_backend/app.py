@@ -2060,22 +2060,23 @@ def update_payroll_settings():
     return jsonify({"message": "Payroll settings saved.", "paychex_company_id": company_id})
 
 
-def _excel_number_or_text(value: str):
-    """Paychex's template stores IDs in numeric cells; keep leading zeros / letters as text."""
-    return int(value) if value.isdigit() and not (len(value) > 1 and value.startswith("0")) else value
+def _paychex_time(hhmm: str) -> str:
+    """'HH:MM' (24h, '24:00' allowed) -> Paychex standard time 'HH:MMAM' / 'HH:MMPM'."""
+    h, m = map(int, hhmm.split(":"))
+    return dt_time(h % 24, m).strftime("%I:%M%p")
 
 
 @app.route("/api/export/paychex", methods=["GET"])
 @require_reviewer
 def export_paychex():
     """
-    Approved shifts for one pay period in Paychex's Punch Detail Import layout:
+    Approved shifts for one pay period as a Paychex Punch Detail Import .csv
+    (the spec requires CSV, MM/DD/YYYY dates, HH:MMAM/PM times):
     Company ID | Worker ID | Punch/Apply Date | Punch Time 1 | Punch Time 2 | Total Hours
     One row per approved time entry (overnight shifts: date = start date).
+    Punch detail only attaches to checks that already exist in the Paychex payroll;
+    it does not create checks or pay.
     """
-    from openpyxl import Workbook
-    from openpyxl.styles import Font
-
     pay_period_start = request.args.get("pay_period_start", "").strip()
     try:
         data = build_payroll_summary(g.db, pay_period_start)
@@ -2102,44 +2103,35 @@ def export_paychex():
             "missing": missing,
         }), 400
 
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Required Fields Template"  # same sheet name as Paychex's template
-    ws.append(["Company ID", "Worker ID", "Punch/Apply Date", "Punch Time 1", "Punch Time 2", "Total Hours"])
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
-        cell.number_format = "@"
-
-    def to_time(hhmm: str) -> dt_time:
-        if hhmm == "24:00":
-            return dt_time(0, 0)
-        h, m = map(int, hhmm.split(":"))
-        return dt_time(h, m)
+    # Paychex accepts -24.00 to 24.00 Total Hours per line.
+    too_long = sorted({
+        f"{e['dept_id']} {e['employee_name']} on {e['shift_date']} ({float(e['duration_hours']):.2f} h)"
+        for e in approved if float(e["duration_hours"]) > 24
+    })
+    if too_long:
+        return jsonify({
+            "error": "Paychex allows at most 24.00 hours per punch line. Split these shifts first: "
+                     + ", ".join(too_long) + ".",
+        }), 400
 
     def worker_sort(e):
         pid = employees[e["dept_id"]].payroll_id
         return (0, int(pid), "") if pid.isdigit() else (1, 0, pid)
 
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(["Company ID", "Worker ID", "Punch/Apply Date", "Punch Time 1", "Punch Time 2", "Total Hours"])
     rows = sorted(approved, key=lambda e: (worker_sort(e), e["shift_date"], e["start_time"]))
     for e in rows:
-        ws.append([
-            _excel_number_or_text(company_id),
-            _excel_number_or_text(employees[e["dept_id"]].payroll_id),
-            datetime.strptime(e["shift_date"], "%Y-%m-%d"),
-            to_time(e["start_time"]),
-            to_time(e["end_time"]),
-            round(float(e["duration_hours"]), 2),
+        writer.writerow([
+            company_id,
+            employees[e["dept_id"]].payroll_id,
+            datetime.strptime(e["shift_date"], "%Y-%m-%d").strftime("%m/%d/%Y"),
+            _paychex_time(e["start_time"]),
+            _paychex_time(e["end_time"]),
+            f"{float(e['duration_hours']):.2f}",
         ])
-        r = ws.max_row
-        ws.cell(r, 3).number_format = "mm-dd-yy"
-        ws.cell(r, 4).number_format = "h:mm AM/PM"
-        ws.cell(r, 5).number_format = "h:mm AM/PM"
-        ws.cell(r, 6).number_format = "0.00"
-    for col, width in zip("ABCDEF", (12, 11, 17, 13, 13, 11)):
-        ws.column_dimensions[col].width = width
 
-    buffer = io.BytesIO()
-    wb.save(buffer)
     actor = g.current_user
     log_audit(
         g.db,
@@ -2154,10 +2146,10 @@ def export_paychex():
         ),
     )
     g.db.commit()
-    filename = f"RVFD_Paychex_Punch_Import_{data['pay_period_start']}_to_{data['pay_period_end']}.xlsx"
+    filename = f"RVFD_Paychex_Punch_Import_{data['pay_period_start']}_to_{data['pay_period_end']}.csv"
     return Response(
         buffer.getvalue(),
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        mimetype="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

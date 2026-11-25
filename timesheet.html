@@ -1912,7 +1912,7 @@
                             <button type="button" class="btn btn-primary btn-sm" onclick="exportCsv('summary', false)">
                                 &#8681; Summary CSV
                             </button>
-                            <button type="button" class="btn btn-success btn-sm" id="paychexExportBtn" onclick="exportPaychex()" title="Approved shifts in Paychex's Punch Detail Import layout (.xlsx)">
+                            <button type="button" class="btn btn-success btn-sm" id="paychexExportBtn" onclick="exportPaychex()" title="Approved shifts in Paychex's Punch Detail Import layout (.csv). Paychex attaches these punches to checks already in the payroll, so enter or import hours there first.">
                                 &#8681; Paychex Import
                             </button>
                             <button type="button" class="btn btn-dark btn-sm" onclick="exportCsv('detailed', false)">
@@ -3858,7 +3858,7 @@
                 const match = disposition.match(/filename="([^"]+)"/);
                 const link = document.createElement("a");
                 link.href = URL.createObjectURL(blob);
-                link.download = match ? match[1] : `RVFD_Paychex_Punch_Import_${selectedPayPeriodStart}.xlsx`;
+                link.download = match ? match[1] : `RVFD_Paychex_Punch_Import_${selectedPayPeriodStart}.csv`;
                 document.body.appendChild(link);
                 link.click();
                 link.remove();
