@@ -1375,6 +1375,22 @@ def bulk_approve():
 # API Routes: CFO Pay Period Summary & CSV Export
 # ==============================================================================
 
+def last_name_sort_key(name: str, dept_id: str = "") -> tuple:
+    """
+    Sort key for 'First Middle Last [Jr.]' (or 'Last, First') names: last name A-Z,
+    then first name, then department ID. Suffixes like Jr./III are ignored.
+    """
+    text_value = (name or "").strip()
+    if "," in text_value:
+        last_part, _, first_part = text_value.partition(",")
+    else:
+        words = text_value.split()
+        while len(words) > 1 and re.sub(r"[^a-z]", "", words[-1].lower()) in NAME_SUFFIXES:
+            words.pop()
+        last_part, first_part = (words[-1], " ".join(words[:-1])) if words else ("", "")
+    return (last_part.strip().casefold(), first_part.strip().casefold(), dept_id or "")
+
+
 def build_payroll_summary(session, pay_period_start: str = "", start_date: str = "", end_date: str = ""):
     """
     Aggregates hours by employee for a given weekly pay period (Monday-Sunday)
@@ -1426,7 +1442,12 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
         elif e.status == "rejected":
             rec["rejected_hours"] = round(rec["rejected_hours"] + e.duration_hours, 2)
 
-    summary_rows = sorted(by_employee.values(), key=lambda r: r["dept_id"])
+    # Every export (summary/detailed CSV, printed report, Paychex) lists employees by last name A-Z.
+    summary_rows = sorted(by_employee.values(), key=lambda r: last_name_sort_key(r["name"], r["dept_id"]))
+    entry_dicts = sorted(
+        (e.to_dict() for e in entries),
+        key=lambda d: (last_name_sort_key(d["employee_name"], d["dept_id"]), d["shift_date"], d["start_time"]),
+    )
     for r in summary_rows:
         thresh = r["ot_threshold"]
         r["regular_hours"] = round(min(r["approved_hours"], thresh), 2)
@@ -1449,7 +1470,7 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
         "pay_period_end": period_end_str,
         "summary": summary_rows,
         "totals": totals,
-        "entries": [e.to_dict() for e in entries],
+        "entries": entry_dicts,
     }
 
 
@@ -2114,14 +2135,10 @@ def export_paychex():
                      + ", ".join(too_long) + ".",
         }), 400
 
-    def worker_sort(e):
-        pid = employees[e["dept_id"]].payroll_id
-        return (0, int(pid), "") if pid.isdigit() else (1, 0, pid)
-
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\r\n")
     writer.writerow(["Company ID", "Worker ID", "Punch/Apply Date", "Punch Time 1", "Punch Time 2", "Total Hours"])
-    rows = sorted(approved, key=lambda e: (worker_sort(e), e["shift_date"], e["start_time"]))
+    rows = approved  # already sorted by last name, then shift date/time (build_payroll_summary)
     for e in rows:
         writer.writerow([
             company_id,
