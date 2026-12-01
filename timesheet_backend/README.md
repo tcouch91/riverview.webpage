@@ -9,6 +9,11 @@ Lightweight Flask backend for the Riverview Fire Department retro timesheet & CF
 - **Retro Shift Logging with Auto-Calculated Duration**:
   - Calculates duration automatically from `Start Time` and `End Time` (supports overnight shifts crossing midnight).
   - **Weekly Pay Period Cutoff (Sunday 24:00 / Monday 00:00)**: Automatically groups shifts into `Monday 00:00 – Sunday 24:00` weekly pay periods and splits overnight Sunday shifts at midnight across the two pay periods when enabled.
+- **Holiday Pay (1.5x)**:
+  - Paid holidays: New Year's Day (Jan 1), Memorial Day (last Mon in May), Independence Day (Jul 4), Labor Day (first Mon in Sep), Thanksgiving (fourth Thu in Nov) and Christmas Day (Dec 25), on the actual date (no observed Friday/Monday), midnight to midnight. The list is `get_paid_holidays()` in `app.py`.
+  - Hours worked on a holiday are reported as **Holiday Hours**, paid at 1.5x. Overnight shifts are split at midnight, so only the part on the holiday counts.
+  - Approved hours are split into Regular (1x), Overtime (1.5x) and Holiday (1.5x). Holiday hours are not counted again as overtime: overtime is the non-holiday hours past the 40h / 53h threshold.
+  - Shown on the Payroll tab, the Summary and Detailed CSVs, the printed report, and as a Holiday badge on shifts.
 - **Storage**:
   - Uses **SQLite** (`timesheet.db`) automatically out of the box for local use.
   - Automatically switches to **PostgreSQL** when `DATABASE_URL` is set (e.g., on Northflank).

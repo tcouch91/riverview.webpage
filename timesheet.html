@@ -724,6 +724,16 @@
             border: 1px solid #bfdbfe;
         }
 
+        .badge-holiday {
+            background: #f3e8ff;
+            color: #6b21a8;
+            border: 1px solid #d8b4fe;
+        }
+
+        .stat-card.stat-holiday {
+            border-top-color: #7e22ce;
+        }
+
         /* Calendar View (Month & Week) */
         .calendar-toolbar {
             display: flex;
@@ -1890,6 +1900,11 @@
                         <div class="stat-value" id="cfoOvertimeHours">0.00</div>
                         <div class="stat-sub">&gt;53h (24/48) &bull; &gt;40h (Std)</div>
                     </div>
+                    <div class="stat-card stat-holiday">
+                        <div class="stat-label">Holiday Hours</div>
+                        <div class="stat-value" id="cfoHolidayHours">0.00</div>
+                        <div class="stat-sub">Paid at 1.5&times;</div>
+                    </div>
                     <div class="stat-card">
                         <div class="stat-label">Total Approved</div>
                         <div class="stat-value" id="cfoApprovedHours">0.00</div>
@@ -1906,7 +1921,8 @@
                     <div class="card-header">
                         <div>
                             <div class="card-title">Payroll Summary</div>
-                            <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 2px;">OT after 40h (Standard) &bull; 53h (24/48)</div>
+                            <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 2px;">OT after 40h (Standard) &bull; 53h (24/48) &bull; Holiday hours 1.5&times;, not counted again as OT</div>
+                            <div id="cfoHolidayNote" style="display: none; font-size: 0.82rem; color: #6b21a8; font-weight: 600; margin-top: 2px;"></div>
                         </div>
                         <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
                             <button type="button" class="btn btn-primary btn-sm" onclick="exportCsv('summary', false)">
@@ -1934,12 +1950,13 @@
                                     <th>Shifts</th>
                                     <th>Regular</th>
                                     <th>Overtime</th>
+                                    <th>Holiday</th>
                                     <th>Approved</th>
                                     <th>Pending</th>
                                 </tr>
                             </thead>
                             <tbody id="cfoSummaryTbody">
-                                <tr><td colspan="8" style="text-align: center; color: var(--text-muted);">No hours logged for this period.</td></tr>
+                                <tr><td colspan="9" style="text-align: center; color: var(--text-muted);">No hours logged for this period.</td></tr>
                             </tbody>
                             <tfoot id="cfoSummaryTfoot"></tfoot>
                         </table>
@@ -2213,7 +2230,8 @@
             </div>
         </div>
 
-        <h3 style="margin: 12px 0 6px; font-size: 12pt;">1. CFO Payroll Summary by Employee (Regular vs. Overtime)</h3>
+        <h3 style="margin: 12px 0 6px; font-size: 12pt;">1. CFO Payroll Summary by Employee (Regular, Overtime &amp; Holiday)</h3>
+        <div id="printHolidayNote" style="font-size: 9pt; margin: 0 0 6px;"></div>
         <table class="print-table">
             <thead>
                 <tr>
@@ -2223,6 +2241,7 @@
                     <th>Approved Shifts</th>
                     <th>Regular Hours</th>
                     <th>Overtime Hours</th>
+                    <th>Holiday Hours (1.5&times;)</th>
                     <th>Total Approved</th>
                     <th>Pending Hours</th>
                 </tr>
@@ -2240,6 +2259,7 @@
                     <th>Shift Date</th>
                     <th>Start &ndash; End</th>
                     <th>Hours</th>
+                    <th>Holiday Hrs</th>
                     <th>Status</th>
                     <th>Reviewed By</th>
                     <th>Notes</th>
@@ -3008,7 +3028,7 @@
                                 <td data-label="Start – End">
                                     <span>
                                         <b>${escapeHtml(formatTime12h(e.start_time))} &ndash; ${escapeHtml(formatTime12h(e.end_time))}</b>
-                                        ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ''}
+                                        ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ''}${holidayBadge(e)}
                                         ${hasNote ? `<span id="${notePillId}" class="note-indicator-pill">Note &#9662;</span>` : ''}
                                     </span>
                                 </td>
@@ -3264,7 +3284,7 @@
                                 <div style="font-size: 0.9rem;">
                                     <b>${escapeHtml(e.employee_name)}</b> &bull;
                                     <span>${escapeHtml(formatTime12h(e.start_time))} &ndash; ${escapeHtml(formatTime12h(e.end_time))}</span>
-                                    ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ""}
+                                    ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ""}${holidayBadge(e)}
                                     &bull; <b>${Number(e.duration_hours).toFixed(2)} hrs</b>
                                     <span class="badge badge-${e.status}" style="margin-left: 0.25rem;">${escapeHtml(e.status)}</span>
                                     ${e.notes ? `<div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px;">Note: ${escapeHtml(e.notes)}</div>` : ""}
@@ -3346,7 +3366,7 @@
                                 <td data-label="Start – End">
                                     <span>
                                         <b>${escapeHtml(formatTime12h(e.start_time))} &ndash; ${escapeHtml(formatTime12h(e.end_time))}</b>
-                                        ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ''}
+                                        ${e.is_overnight ? '<span class="badge badge-overnight">Overnight</span>' : ''}${holidayBadge(e)}
                                         ${hasNote ? `<span id="${notePillId}" class="note-indicator-pill">Note &#9662;</span>` : ''}
                                     </span>
                                 </td>
@@ -3441,6 +3461,10 @@
 
                 document.getElementById("cfoRegularHours").textContent = regTotal.toFixed(2);
                 document.getElementById("cfoOvertimeHours").textContent = otTotal.toFixed(2);
+                document.getElementById("cfoHolidayHours").textContent = Number(t.holiday_hours || 0).toFixed(2);
+                const holidayNote = document.getElementById("cfoHolidayNote");
+                holidayNote.textContent = holidayNoteText(data.holidays);
+                holidayNote.style.display = holidayNote.textContent ? "block" : "none";
                 document.getElementById("cfoApprovedHours").textContent = Number(t.approved_hours).toFixed(2);
                 document.getElementById("cfoApprovedShifts").textContent = t.approved_shifts;
                 document.getElementById("cfoPendingHours").textContent = Number(t.pending_hours).toFixed(2);
@@ -3452,7 +3476,7 @@
                 const tfoot = document.getElementById("cfoSummaryTfoot");
 
                 if (!data.summary || data.summary.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="8" class="empty-row-cell" style="text-align: center; color: var(--text-muted);">No hours logged for this period.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="9" class="empty-row-cell" style="text-align: center; color: var(--text-muted);">No hours logged for this period.</td></tr>`;
                     tfoot.innerHTML = "";
                     return;
                 }
@@ -3472,6 +3496,7 @@
                             <td data-label="Shifts">${r.approved_shift_count} / ${r.shift_count}</td>
                             <td data-label="Regular"><b>${regHrs.toFixed(2)}</b></td>
                             <td data-label="Overtime">${otHrs > 0 ? `<span class="badge badge-ot">${otHrs.toFixed(2)} OT</span>` : `<span style="color: #6b7280;">0.00</span>`}</td>
+                            <td data-label="Holiday">${Number(r.holiday_hours) > 0 ? `<span class="badge badge-holiday">${Number(r.holiday_hours).toFixed(2)} Hol</span>` : `<span style="color: #6b7280;">0.00</span>`}</td>
                             <td data-label="Approved" style="color: #166534; font-weight: 800; font-size: 1.02rem;">${Number(r.approved_hours).toFixed(2)}</td>
                             <td data-label="Pending" style="color: ${r.pending_hours > 0 ? '#92400e' : '#6b7280'};">${Number(r.pending_hours).toFixed(2)}</td>
                         </tr>
@@ -3484,6 +3509,7 @@
                         <td data-label="Shifts">${t.approved_shifts} / ${t.total_shifts}</td>
                         <td data-label="Regular">${regTotal.toFixed(2)}</td>
                         <td data-label="Overtime" style="color: ${otTotal > 0 ? '#9a3412' : 'inherit'};">${otTotal.toFixed(2)}</td>
+                        <td data-label="Holiday" style="color: ${Number(t.holiday_hours) > 0 ? '#6b21a8' : 'inherit'};">${Number(t.holiday_hours || 0).toFixed(2)}</td>
                         <td data-label="Approved" style="color: #166534;">${Number(t.approved_hours).toFixed(2)}</td>
                         <td data-label="Pending">${Number(t.pending_hours).toFixed(2)}</td>
                     </tr>
@@ -3491,6 +3517,24 @@
             } catch (err) {
                 console.error("Error loading CFO summary:", err);
             }
+        }
+
+        // "Includes Thanksgiving (Thu 11/26) - hours worked that day are paid at 1.5x."
+        function holidayNoteText(holidays) {
+            if (!holidays || holidays.length === 0) return "";
+            const list = holidays.map(h => {
+                const d = new Date(`${h.date}T12:00:00`);
+                return `${h.name} (${d.toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" })})`;
+            }).join(", ");
+            return `Includes ${list}. Hours worked on ${holidays.length > 1 ? "those days" : "that day"} are paid at 1.5×.`;
+        }
+
+        // Purple "Holiday" badge for a shift with holiday hours (shift lists).
+        function holidayBadge(e) {
+            const hrs = Number(e.holiday_hours || 0);
+            if (hrs <= 0) return "";
+            const label = hrs < Number(e.duration_hours) ? `${hrs.toFixed(2)}h Holiday` : "Holiday";
+            return `<span class="badge badge-holiday" title="${escapeHtml(e.holiday_name)}: ${hrs.toFixed(2)} hours paid at 1.5×">${label}</span>`;
         }
 
         function exportCsv(type = "summary", approvedOnly = false) {
@@ -3516,6 +3560,7 @@
             document.getElementById("printPeriodRange").textContent = `${d.pay_period_start} to ${d.pay_period_end}`;
             document.getElementById("printGeneratedAt").textContent = new Date().toLocaleString("en-US", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
             document.getElementById("printGeneratedBy").textContent = `${currentUser.dept_id} ${currentUser.name}`;
+            document.getElementById("printHolidayNote").textContent = holidayNoteText(d.holidays);
 
             document.getElementById("printSummaryTbody").innerHTML = (d.summary || []).map(r => {
                 const thresh = Number(r.ot_threshold) === 53 ? 53 : 40;
@@ -3529,11 +3574,12 @@
                         <td>${r.approved_shift_count} / ${r.shift_count}</td>
                         <td>${regHrs.toFixed(2)}</td>
                         <td><b>${otHrs.toFixed(2)}</b></td>
+                        <td><b>${Number(r.holiday_hours || 0).toFixed(2)}</b></td>
                         <td><b>${Number(r.approved_hours).toFixed(2)}</b></td>
                         <td>${Number(r.pending_hours).toFixed(2)}</td>
                     </tr>
                 `;
-            }).join("") || `<tr><td colspan="8">No records for this period.</td></tr>`;
+            }).join("") || `<tr><td colspan="9">No records for this period.</td></tr>`;
 
             const t = d.totals;
             const regTotal = t.regular_hours !== undefined ? Number(t.regular_hours) : Number(t.approved_hours);
@@ -3544,6 +3590,7 @@
                     <td><b>${t.approved_shifts} / ${t.total_shifts}</b></td>
                     <td><b>${regTotal.toFixed(2)}</b></td>
                     <td><b>${otTotal.toFixed(2)}</b></td>
+                    <td><b>${Number(t.holiday_hours || 0).toFixed(2)}</b></td>
                     <td><b>${Number(t.approved_hours).toFixed(2)}</b></td>
                     <td><b>${Number(t.pending_hours).toFixed(2)}</b></td>
                 </tr>
@@ -3556,11 +3603,12 @@
                     <td>${escapeHtml(e.shift_date)}</td>
                     <td>${escapeHtml(formatTimeRange12h(e.start_time, e.end_time))}${e.is_overnight ? " (+1d)" : ""}</td>
                     <td>${Number(e.duration_hours).toFixed(2)}</td>
+                    <td>${Number(e.holiday_hours || 0) > 0 ? `${Number(e.holiday_hours).toFixed(2)} (${escapeHtml(e.holiday_name)})` : "—"}</td>
                     <td>${escapeHtml(e.status.toUpperCase())}</td>
                     <td>${escapeHtml(e.reviewed_by || "—")}</td>
                     <td>${escapeHtml(e.notes || "")}</td>
                 </tr>
-            `).join("") || `<tr><td colspan="8">No detailed shift entries.</td></tr>`;
+            `).join("") || `<tr><td colspan="9">No detailed shift entries.</td></tr>`;
 
             window.print();
         }

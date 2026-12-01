@@ -144,6 +144,7 @@ class TimeEntry(Base):
     employee = relationship("Employee", back_populates="entries")
 
     def to_dict(self):
+        holiday_hours, holiday_name = holiday_hours_for_shift(self.shift_date, self.start_time, self.end_time)
         return {
             "id": self.id,
             "dept_id": self.dept_id,
@@ -153,6 +154,8 @@ class TimeEntry(Base):
             "end_time": self.end_time,
             "is_overnight": self.is_overnight,
             "duration_hours": round(self.duration_hours, 2),
+            "holiday_hours": min(holiday_hours, round(self.duration_hours, 2)),
+            "holiday_name": holiday_name,
             "pay_period_start": self.pay_period_start,
             "pay_period_end": self.pay_period_end,
             "notes": self.notes or "",
@@ -302,6 +305,59 @@ def calculate_duration(start_time: str, end_time: str) -> tuple[float, bool]:
 
     duration_hours = round(diff_mins / 60.0, 2)
     return duration_hours, is_overnight
+
+
+# ------------------------------------------------------------------------------
+# Paid holidays: hours worked on these calendar days are paid at 1.5x.
+# Holidays are the actual date (no Friday/Monday "observed" shift), midnight to midnight.
+# ------------------------------------------------------------------------------
+HOLIDAY_PAY_MULTIPLIER = 1.5
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    """n-th weekday (Mon=0) of a month; n=-1 means the last one."""
+    if n > 0:
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+    last = (date(year, month + 1, 1) if month < 12 else date(year + 1, 1, 1)) - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+def get_paid_holidays(year: int) -> dict:
+    """{date: holiday name} for one calendar year."""
+    return {
+        date(year, 1, 1): "New Year's Day",
+        _nth_weekday(year, 5, 0, -1): "Memorial Day",
+        date(year, 7, 4): "Independence Day",
+        _nth_weekday(year, 9, 0, 1): "Labor Day",
+        _nth_weekday(year, 11, 3, 4): "Thanksgiving",
+        date(year, 12, 25): "Christmas Day",
+    }
+
+
+def holiday_hours_for_shift(shift_date_str: str, start_time: str, end_time: str) -> tuple[float, str]:
+    """
+    Hours of a shift that fall on a paid holiday, and the holiday name(s).
+    Overnight shifts are split at midnight, so only the part on the holiday counts
+    (e.g. 7 PM Dec 24 - 7 AM Dec 25 has 7 holiday hours).
+    """
+    try:
+        day1 = parse_shift_date(shift_date_str)
+        start_mins = time_to_minutes(start_time)
+        end_mins = time_to_minutes(end_time)
+    except (ValueError, AttributeError):
+        return 0.0, ""
+    if end_mins <= start_mins:
+        end_mins += 24 * 60  # ends the next day
+    holiday_mins, names = 0, []
+    for offset in (0, 1):
+        day = day1 + timedelta(days=offset)
+        overlap = min(end_mins, (offset + 1) * 1440) - max(start_mins, offset * 1440)
+        name = get_paid_holidays(day.year).get(day)
+        if overlap > 0 and name:
+            holiday_mins += overlap
+            names.append(name)
+    return round(holiday_mins / 60.0, 2), " / ".join(names)
 
 
 def get_shift_interval_minutes(shift_date_str: str, start_time_str: str, end_time_str: str) -> tuple[int, int]:
@@ -1424,6 +1480,7 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
                 "ot_threshold": ot_thresh,
                 "regular_hours": 0.0,
                 "overtime_hours": 0.0,
+                "holiday_hours": 0.0,
                 "approved_hours": 0.0,
                 "pending_hours": 0.0,
                 "rejected_hours": 0.0,
@@ -1437,6 +1494,8 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
         if e.status == "approved":
             rec["approved_hours"] = round(rec["approved_hours"] + e.duration_hours, 2)
             rec["approved_shift_count"] += 1
+            hol_hrs, _ = holiday_hours_for_shift(e.shift_date, e.start_time, e.end_time)
+            rec["holiday_hours"] = round(rec["holiday_hours"] + min(hol_hrs, e.duration_hours), 2)
         elif e.status == "pending":
             rec["pending_hours"] = round(rec["pending_hours"] + e.duration_hours, 2)
         elif e.status == "rejected":
@@ -1448,10 +1507,15 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
         (e.to_dict() for e in entries),
         key=lambda d: (last_name_sort_key(d["employee_name"], d["dept_id"]), d["shift_date"], d["start_time"]),
     )
+    # Approved hours split three ways: Regular (1x), Overtime (1.5x) and Holiday (1.5x).
+    # Holiday hours are always paid at 1.5x and are not stacked with overtime; overtime
+    # is the non-holiday hours past the threshold. Every hour past the threshold is
+    # therefore still paid at 1.5x (as holiday or overtime), as the FLSA requires.
     for r in summary_rows:
         thresh = r["ot_threshold"]
-        r["regular_hours"] = round(min(r["approved_hours"], thresh), 2)
-        r["overtime_hours"] = round(max(0.0, r["approved_hours"] - thresh), 2)
+        non_holiday = round(r["approved_hours"] - r["holiday_hours"], 2)
+        r["regular_hours"] = round(min(non_holiday, thresh), 2)
+        r["overtime_hours"] = round(max(0.0, non_holiday - thresh), 2)
 
     totals = {
         "employee_count": len(summary_rows),
@@ -1459,6 +1523,7 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
         "approved_shifts": sum(r["approved_shift_count"] for r in summary_rows),
         "regular_hours": round(sum(r["regular_hours"] for r in summary_rows), 2),
         "overtime_hours": round(sum(r["overtime_hours"] for r in summary_rows), 2),
+        "holiday_hours": round(sum(r["holiday_hours"] for r in summary_rows), 2),
         "approved_hours": round(sum(r["approved_hours"] for r in summary_rows), 2),
         "pending_hours": round(sum(r["pending_hours"] for r in summary_rows), 2),
         "rejected_hours": round(sum(r["rejected_hours"] for r in summary_rows), 2),
@@ -1471,7 +1536,21 @@ def build_payroll_summary(session, pay_period_start: str = "", start_date: str =
         "summary": summary_rows,
         "totals": totals,
         "entries": entry_dicts,
+        "holiday_multiplier": HOLIDAY_PAY_MULTIPLIER,
+        "holidays": holidays_between(period_start_str, period_end_str),
     }
+
+
+def holidays_between(start_str: str, end_str: str) -> list:
+    """Paid holidays from start to end (YYYY-MM-DD, inclusive), oldest first."""
+    found = {}
+    for year in range(parse_shift_date(start_str).year, parse_shift_date(end_str).year + 1):
+        found.update(get_paid_holidays(year))
+    return [
+        {"date": d.isoformat(), "name": n}
+        for d, n in sorted(found.items())
+        if start_str <= d.isoformat() <= end_str
+    ]
 
 
 @app.route("/api/summary", methods=["GET"])
@@ -1518,6 +1597,8 @@ def export_csv():
             "End Time",
             "Overnight",
             "Duration (Hours)",
+            "Holiday Hours (1.5x)",
+            "Holiday",
             "Status",
             "Reviewed By",
             "Reviewed At (UTC)",
@@ -1537,6 +1618,8 @@ def export_csv():
                 format_time_12h(e["end_time"]),
                 "Yes" if e["is_overnight"] else "No",
                 f"{e['duration_hours']:.2f}",
+                f"{e['holiday_hours']:.2f}",
+                e["holiday_name"],
                 e["status"].upper(),
                 e["reviewed_by"] or "",
                 e["reviewed_at"] or "",
@@ -1555,6 +1638,7 @@ def export_csv():
             "OT Threshold (Hrs)",
             "Regular Approved Hours",
             "Overtime Approved Hours",
+            "Holiday Approved Hours (1.5x)",
             "Total Approved Hours (Payroll)",
             "Pending Hours",
             "Rejected Hours",
@@ -1574,6 +1658,7 @@ def export_csv():
                 row["ot_threshold"],
                 f"{row['regular_hours']:.2f}",
                 f"{row['overtime_hours']:.2f}",
+                f"{row['holiday_hours']:.2f}",
                 f"{row['approved_hours']:.2f}",
                 f"{row['pending_hours']:.2f}",
                 f"{row['rejected_hours']:.2f}",
@@ -1593,6 +1678,7 @@ def export_csv():
             "",
             f"{t['regular_hours']:.2f}",
             f"{t['overtime_hours']:.2f}",
+            f"{t['holiday_hours']:.2f}",
             f"{t['approved_hours']:.2f}",
             f"{t['pending_hours']:.2f}",
             f"{t['rejected_hours']:.2f}",
