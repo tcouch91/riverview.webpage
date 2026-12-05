@@ -378,6 +378,12 @@ SPLIT_PART1_TAG = "[Part 1/2 - Split at Sun Midnight]"
 SPLIT_PART2_TAG = "[Part 2/2 - Split at Sun Midnight]"
 
 
+def strip_split_tags(notes: str) -> str:
+    """Removes the Sunday midnight split tags from notes (the server adds them back as needed)."""
+    cleaned = (notes or "").replace(SPLIT_PART1_TAG, "").replace(SPLIT_PART2_TAG, "")
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def find_split_partner_entry(session, entry: TimeEntry) -> TimeEntry | None:
     """
     If `entry` is one half of an overnight Sunday midnight split shift, finds
@@ -440,6 +446,7 @@ def check_overlapping_entries(
     start_time_str: str,
     end_time_str: str,
     exclude_entry_id: int | None = None,
+    also_exclude_ids: tuple = (),
 ) -> str | None:
     """
     Checks if the candidate shift duplicates or overlaps any existing non-rejected
@@ -454,6 +461,8 @@ def check_overlapping_entries(
     )
     if exclude_entry_id is not None:
         query = query.filter(TimeEntry.id != exclude_entry_id)
+    if also_exclude_ids:
+        query = query.filter(TimeEntry.id.notin_(list(also_exclude_ids)))
 
     conflicts = []
     has_exact_duplicate = False
@@ -1111,7 +1120,6 @@ def create_entry():
     start_time_str = str(data.get("start_time", "")).strip()
     end_time_str = str(data.get("end_time", "")).strip()
     notes = str(data.get("notes", "")).strip()
-    split_sunday_midnight = bool(data.get("split_sunday_midnight", True))
 
     if not shift_date_str or not start_time_str or not end_time_str:
         return jsonify({"error": "Shift date, start time, and end time are required."}), 400
@@ -1140,8 +1148,8 @@ def create_entry():
 
     # Pay period ends at midnight between Sunday and Monday.
     # If a shift starts on Sunday (weekday == 6) and crosses midnight into Monday,
-    # automatically split at 24:00 / 00:00 if split_sunday_midnight is enabled.
-    if shift_dt.weekday() == 6 and is_overnight and end_time_str != "00:00" and split_sunday_midnight:
+    # always split at 24:00 / 00:00 so each part lands in its own pay period.
+    if shift_dt.weekday() == 6 and is_overnight and end_time_str != "00:00":
         # Part 1: Sunday start_time -> 24:00 (belongs to Sunday's pay period)
         sun_hours, _ = calculate_duration(start_time_str, "24:00")
         sun_pp_start, sun_pp_end = get_weekly_pay_period(shift_dt)
@@ -1249,7 +1257,8 @@ def update_entry(entry_id: int):
     shift_date_str = str(data.get("shift_date", entry.shift_date)).strip()
     start_time_str = str(data.get("start_time", entry.start_time)).strip()
     end_time_str = str(data.get("end_time", entry.end_time)).strip()
-    notes = str(data.get("notes", entry.notes or "")).strip()
+    # Split tags are managed by the server, never by what the user typed.
+    notes = strip_split_tags(str(data.get("notes", entry.notes or "")))
 
     try:
         shift_dt = parse_shift_date(shift_date_str)
@@ -1260,6 +1269,21 @@ def update_entry(entry_id: int):
     if shift_dt > date.today() + timedelta(days=1):
         return jsonify({"error": "Shift date cannot be more than 1 day in the future."}), 400
 
+    # Pay period ends at midnight between Sunday and Monday: an overnight Sunday
+    # shift is always split into Sunday -> 24:00 and Monday 00:00 -> end.
+    needs_split = shift_dt.weekday() == 6 and is_overnight and end_time_str != "00:00"
+
+    # If this entry is already one half of a split shift, its partner is the
+    # other half: it is reused for the split, or released as a standalone entry.
+    partner = find_split_partner_entry(g.db, entry)
+    was_part1 = partner is not None and SPLIT_PART1_TAG in (entry.notes or "")
+    was_part2 = partner is not None and SPLIT_PART2_TAG in (entry.notes or "")
+
+    if needs_split and partner is not None and not is_reviewer and partner.status != "pending":
+        return jsonify({
+            "error": "The other half of this split shift has already been reviewed. Ask an officer to change it."
+        }), 400
+
     conflict_err = check_overlapping_entries(
         g.db,
         dept_id=entry.dept_id,
@@ -1267,35 +1291,89 @@ def update_entry(entry_id: int):
         start_time_str=start_time_str,
         end_time_str=end_time_str,
         exclude_entry_id=entry.id,
+        also_exclude_ids=(partner.id,) if (needs_split and partner is not None) else (),
     )
     if conflict_err:
         return jsonify({"error": conflict_err}), 409
 
-    pp_start, pp_end = get_weekly_pay_period(shift_dt)
+    def describe(e: TimeEntry) -> str:
+        return f"{e.shift_date} {format_time_range_12h(e.start_time, e.end_time, '-')} ({e.duration_hours}h)"
 
-    old_summary = f"{entry.shift_date} {format_time_range_12h(entry.start_time, entry.end_time, '-')} ({entry.duration_hours}h)"
-    entry.shift_date = shift_dt.isoformat()
-    entry.start_time = start_time_str
-    entry.end_time = end_time_str
-    entry.is_overnight = is_overnight
-    entry.duration_hours = duration_hours
-    entry.pay_period_start = pp_start
-    entry.pay_period_end = pp_end
-    entry.notes = notes
-    entry.updated_at = utc_now()
+    def set_times(e: TimeEntry, d: date, start: str, end: str, hours: float, overnight: bool, entry_notes: str):
+        e.shift_date = d.isoformat()
+        e.start_time = start
+        e.end_time = end
+        e.is_overnight = overnight
+        e.duration_hours = hours
+        e.pay_period_start, e.pay_period_end = get_weekly_pay_period(d)
+        e.notes = entry_notes
+        e.updated_at = utc_now()
 
-    new_summary = f"{entry.shift_date} {format_time_range_12h(entry.start_time, entry.end_time, '-')} ({entry.duration_hours}h)"
+    old_summary = describe(entry)
+    old_partner_summary = describe(partner) if partner is not None else ""
+    target_ids = [str(entry.id)]
+
+    if needs_split:
+        sun_hours, _ = calculate_duration(start_time_str, "24:00")
+        mon_dt = shift_dt + timedelta(days=1)
+        mon_hours, _ = calculate_duration("00:00", end_time_str)
+
+        # This entry becomes Part 1 (Sunday); the partner, or a new entry, becomes Part 2 (Monday).
+        set_times(entry, shift_dt, start_time_str, "24:00", sun_hours, False, f"{notes} {SPLIT_PART1_TAG}".strip())
+        part2 = partner
+        if part2 is None:
+            part2 = TimeEntry(
+                dept_id=entry.dept_id,
+                status=entry.status,
+                reviewed_by=entry.reviewed_by,
+                reviewed_at=entry.reviewed_at,
+                review_note=entry.review_note,
+            )
+            g.db.add(part2)
+        set_times(part2, mon_dt, "00:00", end_time_str, mon_hours, False, f"{notes} {SPLIT_PART2_TAG}".strip())
+        g.db.flush()
+        target_ids.append(str(part2.id))
+
+        action = "ENTRY_UPDATED_SPLIT"
+        details = (
+            f"Updated entry {entry.id} for {entry.dept_id}: {old_summary}"
+            + (f" and split partner entry {part2.id}: {old_partner_summary}" if partner is not None else "")
+            + f" -> overnight Sunday shift {shift_dt.isoformat()} {format_time_range_12h(start_time_str, end_time_str, '-')}, "
+            f"split at Sunday midnight into entry {entry.id} ({sun_hours}h) and entry {part2.id} ({mon_hours}h)."
+        )
+    else:
+        # A half that keeps its place next to midnight stays paired with its partner.
+        still_part1 = was_part1 and shift_dt.isoformat() == entry.shift_date and end_time_str == "24:00"
+        still_part2 = was_part2 and shift_dt.isoformat() == entry.shift_date and start_time_str == "00:00"
+        if still_part1:
+            notes = f"{notes} {SPLIT_PART1_TAG}".strip()
+        elif still_part2:
+            notes = f"{notes} {SPLIT_PART2_TAG}".strip()
+        elif partner is not None:
+            # The pair is broken: keep the partner as an ordinary entry rather than
+            # leaving it tagged, where it would be removed as an orphaned half.
+            partner.notes = strip_split_tags(partner.notes or "")
+            partner.updated_at = utc_now()
+            target_ids.append(str(partner.id))
+
+        set_times(entry, shift_dt, start_time_str, end_time_str, duration_hours, is_overnight, notes)
+        action = "ENTRY_UPDATED"
+        details = f"Updated entry {entry.id} for {entry.dept_id}: {old_summary} -> {describe(entry)}"
+        if partner is not None and not (still_part1 or still_part2):
+            details += f". Entry {partner.id} ({old_partner_summary}) is no longer a split half and stays as its own entry."
+
     log_audit(
         g.db,
         actor_id=emp.dept_id,
         actor_name=emp.name,
-        action="ENTRY_UPDATED",
+        action=action,
         target_type="time_entry",
-        target_id=str(entry.id),
-        details=f"Updated entry {entry.id} for {entry.dept_id}: {old_summary} -> {new_summary}",
+        target_id=",".join(target_ids),
+        details=details,
     )
     g.db.commit()
-    return jsonify({"message": "Entry updated.", "entry": entry.to_dict()})
+    message = "Entry updated and split at Sunday midnight." if needs_split else "Entry updated."
+    return jsonify({"message": message, "entry": entry.to_dict()})
 
 
 @app.route("/api/entries/<int:entry_id>", methods=["DELETE"])

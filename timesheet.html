@@ -221,21 +221,6 @@
             display: none;
         }
 
-        .sunday-split-notice label {
-            display: flex;
-            align-items: flex-start;
-            gap: 0.6rem;
-            cursor: pointer;
-            font-weight: 500;
-        }
-
-        .sunday-split-notice input[type="checkbox"] {
-            margin-top: 0.25rem;
-            width: 16px;
-            height: 16px;
-            accent-color: var(--primary-red);
-        }
-
         /* Buttons */
         .btn {
             display: inline-flex;
@@ -1712,12 +1697,7 @@
 
                         <!-- Sunday Midnight Split Notice -->
                         <div class="sunday-split-notice" id="sundaySplitNotice">
-                            <label>
-                                <input type="checkbox" id="splitSundayMidnight" checked>
-                                <span>
-                                    <b>Split at midnight</b> so Sunday and Monday hours land in their own pay weeks.
-                                </span>
-                            </label>
+                            This shift crosses the Sunday midnight pay period cutoff. It will be <b>split at midnight</b> so Sunday and Monday hours land in their own pay weeks.
                         </div>
 
                         <!-- Live Duplicate / Overlap Conflict Warning -->
@@ -2776,7 +2756,7 @@
             }
 
             // Check if Shift Date is a Sunday and crosses midnight
-            if (shiftDate && !editId) {
+            if (shiftDate) {
                 const dt = parseIsoDateLocal(shiftDate);
                 if (dt.getDay() === 0 && calc.isOvernight && endTime !== "00:00") {
                     sunNotice.style.display = "block";
@@ -2811,7 +2791,6 @@
             const start_time = document.getElementById("entryStartTime").value;
             const end_time = document.getElementById("entryEndTime").value;
             const notes = document.getElementById("entryNotes").value.trim();
-            const split_sunday_midnight = document.getElementById("splitSundayMidnight").checked;
             const conflictNotice = document.getElementById("overlapConflictNotice");
             const dept_id = (currentUser.role === "officer" || currentUser.role === "cfo")
                 ? (document.getElementById("entryDeptId").value || currentUser.dept_id)
@@ -2834,11 +2813,11 @@
 
             try {
                 if (editId) {
-                    await apiRequest(`/api/entries/${editId}`, {
+                    const res = await apiRequest(`/api/entries/${editId}`, {
                         method: "PUT",
                         body: JSON.stringify({ shift_date, start_time, end_time, notes })
                     });
-                    showAlert("Shift entry updated.");
+                    showAlert(res.message || "Shift entry updated.");
                 } else {
                     const res = await apiRequest("/api/entries", {
                         method: "POST",
@@ -2847,8 +2826,7 @@
                             shift_date,
                             start_time,
                             end_time,
-                            notes,
-                            split_sunday_midnight
+                            notes
                         })
                     });
                     showAlert(res.message || "Shift submitted.");
@@ -2895,7 +2873,12 @@
             document.getElementById("entryShiftDate").value = entry.shift_date;
             document.getElementById("entryStartTime").value = entry.start_time;
             document.getElementById("entryEndTime").value = entry.end_time;
-            document.getElementById("entryNotes").value = entry.notes || "";
+            // The server adds the Sunday midnight split tags itself; keep them out of the box.
+            document.getElementById("entryNotes").value = (entry.notes || "")
+                .replace("[Part 1/2 - Split at Sun Midnight]", "")
+                .replace("[Part 2/2 - Split at Sun Midnight]", "")
+                .replace(/\s{2,}/g, " ")
+                .trim();
             updateDurationPreview();
             window.scrollTo({ top: 160, behavior: "smooth" });
         }
