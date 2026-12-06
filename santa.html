@@ -176,6 +176,73 @@
             box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35);
         }
 
+        .map-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1.1rem;
+            padding: 0 1.25rem 1rem;
+            color: #4b5563;
+            font-size: 0.9rem;
+        }
+
+        .map-legend span {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+        }
+
+        .legend-line {
+            display: inline-block;
+            width: 28px;
+            height: 0;
+            border-top: 4px solid #dc2626;
+        }
+
+        .legend-line.planned {
+            border-top: 4px dashed #15803d;
+        }
+
+        .leaflet-tooltip.stop-label {
+            background: #fff;
+            border: 2px solid #15803d;
+            border-radius: 8px;
+            color: #14532d;
+            font-weight: 700;
+            font-size: 0.8rem;
+            padding: 0.2rem 0.5rem;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+        }
+
+        /* Stop labels overlap when zoomed far out (e.g. on phones); the schedule card lists them. */
+        #santaMap.hide-stop-labels .leaflet-tooltip.stop-label {
+            display: none;
+        }
+
+        .leaflet-tooltip.stop-label small {
+            display: block;
+            font-weight: 600;
+            color: #4b5563;
+        }
+
+        .schedule-list {
+            list-style: none;
+            margin-top: 0.25rem;
+        }
+
+        .schedule-list li {
+            display: flex;
+            justify-content: space-between;
+            gap: 1rem;
+            padding: 0.35rem 0;
+            border-bottom: 1px solid #f3f4f6;
+            color: #374151;
+        }
+
+        .schedule-list li strong {
+            color: #15803d;
+            white-space: nowrap;
+        }
+
         .tips-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -279,9 +346,21 @@
                     <span class="map-note" id="updatedNote"></span>
                 </div>
                 <div class="distance-note" id="distanceNote"></div>
+                <div class="map-legend" aria-hidden="true">
+                    <span><i class="legend-line planned"></i> Planned route</span>
+                    <span><i class="legend-line"></i> Where Santa has been</span>
+                    <span>🎅 Santa right now</span>
+                </div>
             </div>
 
             <div class="tips-grid">
+                <div class="tip-card">
+                    <h3>🗺️ Route &amp; times</h3>
+                    <ul class="schedule-list" id="scheduleList">
+                        <li>Loading the route…</li>
+                    </ul>
+                    <p style="margin-top: 0.6rem; font-size: 0.9rem;">Times are approximate. Follow the live map for where Santa really is.</p>
+                </div>
                 <div class="tip-card">
                     <h3>🚒 How it works</h3>
                     <p>A phone riding along with Santa shares the truck's location while he's out. The map updates every few seconds, and the red line shows where he's already been.</p>
@@ -341,7 +420,61 @@
             iconSize: [56, 56],
             iconAnchor: [28, 28]
         });
+        // Planned route (assets/data/santa_route.geojson) goes underneath the live trail.
+        const routeLayer = L.layerGroup().addTo(map);
         const trailLine = L.polyline([], { color: "#dc2626", weight: 5, opacity: 0.7, lineJoin: "round" }).addTo(map);
+        let routeBounds = null;
+
+        async function loadRoute() {
+            const list = document.getElementById("scheduleList");
+            try {
+                const res = await fetch("assets/data/santa_route.geojson", { cache: "no-cache" });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const route = await res.json();
+                const lines = route.features.filter((f) => f.properties.kind === "route");
+                const stops = route.features.filter((f) => f.properties.kind === "stop");
+
+                lines.forEach((f) => {
+                    const latlngs = f.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+                    L.polyline(latlngs, {
+                        color: "#15803d", weight: 4, opacity: 0.75, dashArray: "8 8", lineJoin: "round", interactive: false
+                    }).addTo(routeLayer);
+                    routeBounds = routeBounds ? routeBounds.extend(latlngs) : L.latLngBounds(latlngs);
+                });
+
+                list.innerHTML = "";
+                stops.forEach((f) => {
+                    const [lng, lat] = f.geometry.coordinates;
+                    const { name, time, detail } = f.properties;
+                    const side = f.properties.label_side === "right" ? "right" : "left";
+                    const label = document.createElement("div");
+                    label.textContent = name;
+                    if (time) {
+                        const small = document.createElement("small");
+                        small.textContent = time;
+                        label.appendChild(small);
+                    }
+                    L.circleMarker([lat, lng], { radius: 6, color: "#fff", weight: 2, fillColor: "#15803d", fillOpacity: 1, interactive: false })
+                        .bindTooltip(label, { permanent: true, direction: side, offset: [side === "right" ? 8 : -8, 0], className: "stop-label" })
+                        .addTo(routeLayer);
+
+                    const li = document.createElement("li");
+                    const nameSpan = document.createElement("span");
+                    nameSpan.textContent = detail ? `${name}: ${detail}` : name;
+                    const timeEl = document.createElement("strong");
+                    timeEl.textContent = time || "";
+                    li.append(nameSpan, timeEl);
+                    list.appendChild(li);
+                });
+
+                // Until Santa is out, frame the route instead of the whole district.
+                if (routeBounds && !santaTarget) {
+                    map.fitBounds(routeBounds, { padding: [8, 8] });
+                }
+            } catch (_) {
+                list.innerHTML = "<li>The route map couldn't be loaded. Refresh to try again.</li>";
+            }
+        }
 
         let santaMarker = null;
         let santaTarget = null;      // latest [lat, lng] from the server
@@ -355,6 +488,13 @@
         let meLatLng = null;
         let meWatchId = null;
         let connectionOk = true;
+
+        const STOP_LABEL_MIN_ZOOM = 14;
+        function updateStopLabels() {
+            map.getContainer().classList.toggle("hide-stop-labels", map.getZoom() < STOP_LABEL_MIN_ZOOM);
+        }
+        map.on("zoomend", updateStopLabels);
+        updateStopLabels();
 
         // ---------------------------------------------------------------------
         // Helpers
@@ -654,6 +794,7 @@
             }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 });
         });
 
+        loadRoute();
         poll();
     </script>
 </body>
