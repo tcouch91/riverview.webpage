@@ -426,7 +426,7 @@
     "kind": "stop",
     "id": "start",
     "name": "Start",
-    "time": "~4:00 PM",
+    "time": "4:00 PM",
     "detail": "Leaves from Market Street",
     "label_side": "left"
    },
@@ -447,7 +447,7 @@
    },
    "geometry": {
     "type": "Point",
-    "coordinates": [-80.974383, 35.018655]
+    "coordinates": [-80.979847, 35.019398]
    }
   },
   {
@@ -462,7 +462,7 @@
    },
    "geometry": {
     "type": "Point",
-    "coordinates": [-80.971965, 35.015118]
+    "coordinates": [-80.9806, 35.017639]
    }
   },
   {
@@ -477,7 +477,7 @@
    },
    "geometry": {
     "type": "Point",
-    "coordinates": [-80.975257, 35.013421]
+    "coordinates": [-80.980195, 35.013886]
    }
   }
  ]
