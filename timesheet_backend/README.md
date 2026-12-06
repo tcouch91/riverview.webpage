@@ -26,6 +26,12 @@ Lightweight Flask backend for the Riverview Fire Department retro timesheet & CF
   - **Import Paychex IDs** (Roster tab) reads Paychex's employee listing export (`Company ID, Company, "Last, First M", Worker ID`, no header). It matches names to the roster, lets an officer review the matches (exact, double-check, or pick by hand), then saves the IDs and the Paychex **Company ID**. Real IDs live only in the database, never in this public repository.
   - **Paychex Import** (Payroll tab) downloads the selected week's **approved** shifts as a `.csv` in Paychex's *Punch Detail Import* layout: `Company ID | Worker ID | Punch/Apply Date | Punch Time 1 | Punch Time 2 | Total Hours`, one row per shift (overnight shifts use the start date), with `MM/DD/YYYY` dates and `HH:MMAM`/`HH:MMPM` times as the spec requires. Punch detail only attaches to checks that already exist in the Paychex payroll (otherwise Paychex reports `WEBIMPORT602 Worker doesn't have a check in this pay period`), so enter or import each member's hours in Paychex first, then import this file. Paychex allows at most 24.00 hours per line. The export refuses to run if the Company ID is missing or if anyone with approved hours has no Payroll ID, so no one's pay is silently left out.
 
+- **Santa Tracker (Christmas Eve)**:
+  - `santa_driver.html` (members only, same Dept ID + PIN) shares the phone/iPad's GPS position while **Start Sharing** is on: every 10 m of movement or every 20 s while parked.
+  - `santa.html` is the public map. It polls `GET /api/santa` (no sign-in) every 5 s and shows Santa's position and trail only while sharing is on; once someone taps **Stop**, the API returns no location at all.
+  - Endpoints: `GET /api/santa?since=<id>` (public), `POST /api/santa/start`, `POST /api/santa/stop`, `POST /api/santa/location` (signed in). Start/stop are written to the audit log.
+  - Fixes are stored in `santa_pings`. Start clears fixes older than 12 hours, so a stop/restart on the same night keeps the trail but last year's route is gone.
+
 ---
 
 ## Local Development

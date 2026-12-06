@@ -202,6 +202,20 @@ class AppSetting(Base):
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
 
+class SantaPing(Base):
+    """One GPS fix from the Santa tracker phone on Christmas Eve (see santa.html)."""
+    __tablename__ = "santa_pings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    lat = Column(Float, nullable=False)
+    lng = Column(Float, nullable=False)
+    accuracy_m = Column(Float, nullable=True)
+    heading = Column(Float, nullable=True)
+    speed_mps = Column(Float, nullable=True)
+    dept_id = Column(String(3), nullable=False)
+    recorded_at = Column(DateTime(timezone=True), default=utc_now, index=True)
+
+
 def get_app_setting(session, key: str, default: str = "") -> str:
     row = session.get(AppSetting, key)
     return row.value if row else default
@@ -2333,6 +2347,164 @@ def export_paychex():
         mimetype="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+# ==============================================================================
+# Santa Tracker (Christmas Eve "Good Night Santa" drive)
+# ==============================================================================
+# A signed-in member's phone/iPad (santa_driver.html) sends its GPS position while
+# tracking is on; the public map (santa.html) polls GET /api/santa. Nothing about
+# the location is public while tracking is off.
+
+SANTA_TRAIL_RESET_HOURS = 12      # Start clears fixes older than this (so last year's route is gone,
+                                  # but a stop/restart on the same night keeps the trail).
+SANTA_MIN_SECONDS_BETWEEN_PINGS = 2
+SANTA_MAX_TRAIL_POINTS = 3000
+
+
+def _utc_iso(moment: datetime | None) -> str | None:
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.isoformat()
+
+
+def _santa_is_active(session) -> bool:
+    return get_app_setting(session, "santa_active", "") == "1"
+
+
+def _santa_status(session) -> dict:
+    return {
+        "active": _santa_is_active(session),
+        "started_at": get_app_setting(session, "santa_started_at", "") or None,
+        "server_time": _utc_iso(utc_now()),
+    }
+
+
+def _santa_ping_dict(p: SantaPing) -> dict:
+    return {
+        "id": p.id,
+        "lat": round(p.lat, 6),
+        "lng": round(p.lng, 6),
+        "accuracy_m": round(p.accuracy_m, 1) if p.accuracy_m is not None else None,
+        "heading": round(p.heading) if p.heading is not None else None,
+        "speed_mps": round(p.speed_mps, 1) if p.speed_mps is not None else None,
+        "recorded_at": _utc_iso(p.recorded_at),
+    }
+
+
+def _optional_float(value, low: float, high: float) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number < low or number > high:  # NaN or out of range
+        return None
+    return number
+
+
+@app.route("/api/santa", methods=["GET"])
+def get_santa_location():
+    """Public: Santa's latest position and the trail since `since` (a ping id)."""
+    session = SessionLocal()
+    status = _santa_status(session)
+    status.update({"location": None, "trail": []})
+    if status["active"]:
+        try:
+            since = max(0, int(request.args.get("since", 0)))
+        except (TypeError, ValueError):
+            since = 0
+        latest = session.query(SantaPing).order_by(SantaPing.id.desc()).first()
+        if latest:
+            status["location"] = _santa_ping_dict(latest)
+            trail = (
+                session.query(SantaPing.id, SantaPing.lat, SantaPing.lng)
+                .filter(SantaPing.id > since)
+                .order_by(SantaPing.id.desc())
+                .limit(SANTA_MAX_TRAIL_POINTS)
+                .all()
+            )
+            status["trail"] = [[pid, round(lat, 6), round(lng, 6)] for pid, lat, lng in reversed(trail)]
+    response = jsonify(status)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/santa/start", methods=["POST"])
+@require_auth
+def start_santa_tracking():
+    session = g.db
+    cutoff = utc_now() - timedelta(hours=SANTA_TRAIL_RESET_HOURS)
+    session.query(SantaPing).filter(SantaPing.recorded_at < cutoff).delete(synchronize_session=False)
+    was_active = _santa_is_active(session)
+    set_app_setting(session, "santa_active", "1")
+    if not was_active:
+        set_app_setting(session, "santa_started_at", _utc_iso(utc_now()))
+        log_audit(
+            session,
+            actor_id=g.current_user.dept_id,
+            actor_name=g.current_user.name,
+            action="SANTA_TRACKING_STARTED",
+            target_type="santa",
+            target_id="santa",
+            details="Started sharing Santa's location on the public tracker.",
+        )
+    session.commit()
+    return jsonify(_santa_status(session))
+
+
+@app.route("/api/santa/stop", methods=["POST"])
+@require_auth
+def stop_santa_tracking():
+    session = g.db
+    if _santa_is_active(session):
+        set_app_setting(session, "santa_active", "")
+        log_audit(
+            session,
+            actor_id=g.current_user.dept_id,
+            actor_name=g.current_user.name,
+            action="SANTA_TRACKING_STOPPED",
+            target_type="santa",
+            target_id="santa",
+            details="Stopped sharing Santa's location; the public tracker no longer shows it.",
+        )
+        session.commit()
+    return jsonify(_santa_status(session))
+
+
+@app.route("/api/santa/location", methods=["POST"])
+@require_auth
+def post_santa_location():
+    session = g.db
+    if not _santa_is_active(session):
+        return jsonify({"error": "Tracking is off. Tap Start Tracking to share Santa's location."}), 409
+
+    data = request.get_json(silent=True) or {}
+    lat = _optional_float(data.get("lat"), -90, 90)
+    lng = _optional_float(data.get("lng"), -180, 180)
+    if lat is None or lng is None:
+        return jsonify({"error": "A valid latitude and longitude are required."}), 400
+
+    now = utc_now()
+    last = session.query(SantaPing).order_by(SantaPing.id.desc()).first()
+    if last and last.recorded_at:
+        last_at = last.recorded_at if last.recorded_at.tzinfo else last.recorded_at.replace(tzinfo=timezone.utc)
+        if (now - last_at).total_seconds() < SANTA_MIN_SECONDS_BETWEEN_PINGS:
+            return jsonify({"stored": False, "reason": "too_soon"})
+
+    ping = SantaPing(
+        lat=lat,
+        lng=lng,
+        accuracy_m=_optional_float(data.get("accuracy"), 0, 100000),
+        heading=_optional_float(data.get("heading"), 0, 360),
+        speed_mps=_optional_float(data.get("speed"), 0, 100),
+        dept_id=g.current_user.dept_id,
+        recorded_at=now,
+    )
+    session.add(ping)
+    session.commit()
+    return jsonify({"stored": True, "id": ping.id, "recorded_at": _utc_iso(ping.recorded_at)})
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))

@@ -1,6 +1,7 @@
 User-agent: *
 Disallow: /calendar.html
 Disallow: /timesheet.html
+Disallow: /santa_driver.html
 Disallow: /timesheet_backend/
 
 Sitemap: https://www.riverviewfire.org/sitemap.xml
