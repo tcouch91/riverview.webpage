@@ -213,7 +213,7 @@
             box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
         }
 
-        /* Stop labels overlap when zoomed far out (e.g. on phones); the schedule card lists them. */
+        /* Stop labels overlap when zoomed far out (e.g. on phones). */
         #santaMap.hide-stop-labels .leaflet-tooltip.stop-label {
             display: none;
         }
@@ -221,49 +221,6 @@
         .leaflet-tooltip.stop-label small {
             display: block;
             font-weight: 600;
-            color: #4b5563;
-        }
-
-        .schedule-list {
-            list-style: none;
-            margin-top: 0.25rem;
-        }
-
-        .schedule-list li {
-            display: flex;
-            justify-content: space-between;
-            gap: 1rem;
-            padding: 0.35rem 0;
-            border-bottom: 1px solid #f3f4f6;
-            color: #374151;
-        }
-
-        .schedule-list li strong {
-            color: #15803d;
-            white-space: nowrap;
-        }
-
-        .tips-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-            gap: 1.25rem;
-            margin-top: 2rem;
-        }
-
-        .tip-card {
-            background: #fff;
-            border-radius: 12px;
-            padding: 1.5rem;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
-        }
-
-        .tip-card h3 {
-            font-size: 1.15rem;
-            margin-bottom: 0.6rem;
-            color: #1a1a2e;
-        }
-
-        .tip-card p {
             color: #4b5563;
         }
 
@@ -352,28 +309,6 @@
                     <span>🎅 Santa right now</span>
                 </div>
             </div>
-
-            <div class="tips-grid">
-                <div class="tip-card">
-                    <h3>🗺️ Route &amp; times</h3>
-                    <ul class="schedule-list" id="scheduleList">
-                        <li>Loading the route…</li>
-                    </ul>
-                    <p style="margin-top: 0.6rem; font-size: 0.9rem;">Times are approximate. Follow the live map for where Santa really is.</p>
-                </div>
-                <div class="tip-card">
-                    <h3>🚒 How it works</h3>
-                    <p>A phone riding along with Santa shares the truck's location while he's out. The map updates every few seconds, and the red line shows where he's already been.</p>
-                </div>
-                <div class="tip-card">
-                    <h3>🦺 Stay safe</h3>
-                    <p>Please watch from your yard or the sidewalk, keep little ones back from the road, and don't follow the truck in your car.</p>
-                </div>
-                <div class="tip-card">
-                    <h3>📶 Signal hiccups</h3>
-                    <p>Santa's location can lag behind or pause when cell service is weak. If the map stops moving, hang tight. He'll pop back up shortly.</p>
-                </div>
-            </div>
         </section>
     </div>
 
@@ -426,7 +361,6 @@
         let routeBounds = null;
 
         async function loadRoute() {
-            const list = document.getElementById("scheduleList");
             try {
                 const res = await fetch("assets/data/santa_route.geojson", { cache: "no-cache" });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -442,10 +376,9 @@
                     routeBounds = routeBounds ? routeBounds.extend(latlngs) : L.latLngBounds(latlngs);
                 });
 
-                list.innerHTML = "";
                 stops.forEach((f) => {
                     const [lng, lat] = f.geometry.coordinates;
-                    const { name, time, detail } = f.properties;
+                    const { name, time } = f.properties;
                     const side = f.properties.label_side === "right" ? "right" : "left";
                     const label = document.createElement("div");
                     label.textContent = name;
@@ -457,14 +390,6 @@
                     L.circleMarker([lat, lng], { radius: 6, color: "#fff", weight: 2, fillColor: "#15803d", fillOpacity: 1, interactive: false })
                         .bindTooltip(label, { permanent: true, direction: side, offset: [side === "right" ? 8 : -8, 0], className: "stop-label" })
                         .addTo(routeLayer);
-
-                    const li = document.createElement("li");
-                    const nameSpan = document.createElement("span");
-                    nameSpan.textContent = detail ? `${name}: ${detail}` : name;
-                    const timeEl = document.createElement("strong");
-                    timeEl.textContent = time || "";
-                    li.append(nameSpan, timeEl);
-                    list.appendChild(li);
                 });
 
                 // Until Santa is out, frame the route instead of the whole district.
@@ -472,7 +397,7 @@
                     map.fitBounds(routeBounds, { padding: [8, 8] });
                 }
             } catch (_) {
-                list.innerHTML = "<li>The route map couldn't be loaded. Refresh to try again.</li>";
+                // The live tracker still works without the planned route.
             }
         }
 
