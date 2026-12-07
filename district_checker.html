@@ -7,6 +7,8 @@
     <link rel="icon" href="img/logo.png" type="image/png">
     <title>Fire District Locator | Riverview Fire Department</title>
     <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <style>
         /* Page-specific styles for district_checker.html */
         body {
@@ -95,6 +97,18 @@
             background-color: var(--bg-light);
         }
 
+        #resultMap {
+            display: none;
+            height: 320px;
+            width: 100%;
+            margin-top: 1rem;
+            border-radius: 10px;
+            border: 1px solid #d1d5db;
+            /* Keep Leaflet's panes under the fixed site header */
+            position: relative;
+            z-index: 0;
+        }
+
         @media (max-width: 768px) {
             .container {
                 padding-top: 100px;
@@ -162,6 +176,9 @@
                 <div id="result">
                     <span style="color: #6b7280;">Results will appear here...</span>
                 </div>
+
+                <!-- Map of the geocoded address (shown after a successful lookup) -->
+                <div id="resultMap" role="region" aria-label="Map of the address you entered"></div>
                 <p style="margin-top: 1.5rem; text-align: center; font-size: 0.9rem; color: #6b7280;">
                     This tool uses <a href="https://developers.arcgis.com/documentation/mapping-and-location-services/geocoding/" target="_blank" rel="noopener noreferrer">ArcGIS geocoding</a> services to convert addresses into GPS coordinates. These coordinates are then checked against a map of fire districts pulled from <a href="https://www.yorkcountygov.com/234/GIS" target="_blank" rel="noopener noreferrer">York County GIS data</a>. No address data is stored.
                 </p>
@@ -175,12 +192,23 @@
     </footer>
 
     <script src="js/main.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
     <script>
         const BACKEND_URL = "https://site--fire-district--pgmbgn28bmtf.code.run/";
         
         const addressInput = document.getElementById('address');
         const checkButton = document.getElementById('checkButton');
         const resultDiv = document.getElementById('result');
+        const mapDiv = document.getElementById('resultMap');
+
+        let map = null;
+        let marker = null;
+
+        // Press Enter in the address box to run the check
+        addressInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') checkButton.click();
+        });
 
         checkButton.addEventListener('click', async () => {
             const address = addressInput.value.trim();
@@ -220,12 +248,14 @@
 
         function displayLoading() {
             resultDiv.innerHTML = '<div class="loader"></div>';
+            hideMap();
             checkButton.disabled = true;
             checkButton.innerText = "Checking...";
         }
 
         function displayError(message) {
             resultDiv.innerHTML = `<p style="color: #dc2626; font-weight: 500;">${message}</p>`;
+            hideMap();
             resetButton();
         }
 
@@ -247,7 +277,51 @@
                     <p style="font-size: 1.25rem; font-weight: bold; color: ${textColor};">${districtText}</p>
                 </div>
             `;
+            showMap(data);
             resetButton();
+        }
+
+        function showMap(data) {
+            const lat = Number(data.latitude);
+            const lon = Number(data.longitude);
+            if (typeof L === 'undefined' || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+                hideMap();
+                return;
+            }
+
+            // The container must be visible before Leaflet measures it
+            mapDiv.style.display = 'block';
+
+            if (!map) {
+                map = L.map(mapDiv, { scrollWheelZoom: false });
+                L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                }).addTo(map);
+                map.on('focus', () => map.scrollWheelZoom.enable());
+                map.on('blur', () => map.scrollWheelZoom.disable());
+            }
+
+            map.invalidateSize();
+            map.setView([lat, lon], 16);
+
+            const popup = document.createElement('div');
+            const addr = document.createElement('div');
+            addr.textContent = data.geocoded_address || data.address || '';
+            const district = document.createElement('strong');
+            district.textContent = data.district || '';
+            popup.append(addr, district);
+
+            if (marker) {
+                marker.setLatLng([lat, lon]).setPopupContent(popup);
+            } else {
+                marker = L.marker([lat, lon]).addTo(map).bindPopup(popup);
+            }
+            marker.openPopup();
+        }
+
+        function hideMap() {
+            mapDiv.style.display = 'none';
         }
 
         function resetButton() {
