@@ -204,6 +204,7 @@
 
         let map = null;
         let marker = null;
+        let districtLayer = null;
 
         // Press Enter in the address box to run the check
         addressInput.addEventListener('keydown', (e) => {
@@ -303,7 +304,21 @@
             }
 
             map.invalidateSize();
-            map.setView([lat, lon], 16);
+
+            // Outline the matched district when the API sends it back
+            if (districtLayer) {
+                map.removeLayer(districtLayer);
+                districtLayer = null;
+            }
+            if (data.district_geometry) {
+                districtLayer = L.geoJSON(data.district_geometry, {
+                    style: { color: '#dc2626', weight: 2, fillColor: '#dc2626', fillOpacity: 0.12 },
+                    interactive: false
+                }).addTo(map);
+                map.fitBounds(districtLayer.getBounds(), { padding: [20, 20] });
+            } else {
+                map.setView([lat, lon], 16);
+            }
 
             const popup = document.createElement('div');
             const addr = document.createElement('div');
